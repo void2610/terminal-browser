@@ -10,6 +10,16 @@ import { claimProfile } from "./profile";
 import { createSession } from "./session/session";
 import type { SessionHandle } from "./session/session";
 
+// 端末や拡張の相性問題を再ビルドなしに切り分けられるよう、chromium スイッチを env から追加できるようにする
+for (const flag of (process.env.TERMINAL_BROWSER_CHROMIUM_FLAGS ?? "").split(",").filter(Boolean)) {
+  const [name, ...rest] = flag.replace(/^--/, "").split("=");
+  if (rest.length > 0) app.commandLine.appendSwitch(name, rest.join("="));
+  else app.commandLine.appendSwitch(name);
+}
+// offscreen 描画では別プロセスの iframe に focus した状態のキー入力で browser プロセスが落ちるため、クロスサイト iframe を同一プロセスに寄せる
+app.commandLine.appendSwitch("disable-site-isolation-trials");
+// 事前生成レンダラは Electron の startupData を持たず拡張の子フレームが初期化に失敗するため無効化する
+app.commandLine.appendSwitch("disable-features", "SpareRendererForSitePerProcess");
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
