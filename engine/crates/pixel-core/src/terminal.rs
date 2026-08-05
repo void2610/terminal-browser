@@ -550,7 +550,14 @@ impl Terminal {
         let shrank = self
             .last_frame_size
             .is_some_and(|(w, h)| canvas.width < w || canvas.height < h);
+        let resized = self
+            .last_frame_size
+            .is_some_and(|(w, h)| canvas.width != w || canvas.height != h);
         self.last_frame_size = Some((canvas.width, canvas.height));
+        // nvim 等の擬似端末はリサイズ時の再描画で placeholder セルを失いうるため、キャッシュを捨てて刷り直す
+        if resized && self.graphics.is_some() {
+            self.placeholders = None;
+        }
 
         let mut frame = Vec::new();
         // 画像エスケープは graphics tty があればそちらへ直書きし、文字ストリームと分離する
@@ -616,6 +623,10 @@ impl Terminal {
         {
             frame.extend_from_slice(&crate::kitty::placeholder_grid(self.image_id, cols, rows));
             self.placeholders = Some((cols, rows));
+        }
+        if self.graphics.is_some() {
+            // カーソルが行末に残ると nvim が normal mode 移行時にビューを横スクロールさせるため、原点へ戻す
+            frame.extend_from_slice(b"\x1b[1;1H");
         }
         frame.extend_from_slice(b"\x1b[?2026l");
         crate::profiler::span("term.write", || {
