@@ -229,7 +229,13 @@ class Session {
       tty: this.ctx.tty,
       tmux: this.tmux,
       keyEventTypes: true,
-      onKey: (event) => this.handleKey(event),
+      onKey: (event) => {
+        this.handleKey(event);
+        // nvim :terminal は kitty keyboard の release を送らず押しっぱなし扱いになるため、合成 release で解除する
+        if (this.graphicsTty && event.kind === "press") {
+          setTimeout(() => this.handleKey({ ...event, kind: "release" }), 30);
+        }
+      },
       onPaste: (text) => {
         const browser = this.tabs.activeController;
         if (browser?.popup) browser.popup.input.paste(text);
