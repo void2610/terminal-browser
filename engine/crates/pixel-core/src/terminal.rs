@@ -1,4 +1,5 @@
 use std::io;
+use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use rustix::termios::{self, OptionalActions, Termios};
@@ -236,6 +237,8 @@ pub struct Terminal {
     frame_files: Vec<FrameFile>,
     frame_seq: u64,
     tmux: bool,
+    // nvim :terminal など APC を透過しない端末向けに、画像エスケープだけ直書きする外側の実 tty
+    graphics: Option<std::fs::File>,
     image_id: u32,
     placeholders: Option<(u32, u32)>,
     wake_rx: Option<rustix::fd::OwnedFd>,
@@ -329,6 +332,13 @@ impl Terminal {
     }
 
     fn with_handle(mut io: TtyHandle, tmux: bool) -> io::Result<Self> {
+        let graphics = if tmux {
+            None
+        } else {
+            std::env::var("TERMINAL_BROWSER_GRAPHICS_TTY")
+                .ok()
+                .and_then(|path| std::fs::File::options().write(true).open(path).ok())
+        };
         let saved = retry_intr(|| termios::tcgetattr(&io.read_fd()))?;
         let mut raw = saved.clone();
         raw.make_raw();
@@ -356,7 +366,8 @@ impl Terminal {
             frame_files: Vec::new(),
             frame_seq: 0,
             tmux,
-            image_id: frame_image_id(tmux),
+            image_id: frame_image_id(tmux || graphics.is_some()),
+            graphics,
             placeholders: None,
             wake_rx: None,
             waker: None,
@@ -367,9 +378,15 @@ impl Terminal {
             color_scheme_updates: false,
             color_query: None,
         };
-        terminal.mouse_pixels = !tmux && terminal.probe_mouse_pixels()?;
-        terminal.clipboard_data = !tmux && terminal.probe_clipboard_data()?;
-        terminal.transport = terminal.probe_transport()?;
+        // graphics tty 直書きモードでは問い合わせの応答が外側端末から自分に返らないため、プローブを行わない
+        let probeable = !tmux && terminal.graphics.is_none();
+        terminal.mouse_pixels = probeable && terminal.probe_mouse_pixels()?;
+        terminal.clipboard_data = probeable && terminal.probe_clipboard_data()?;
+        terminal.transport = if terminal.graphics.is_some() {
+            terminal.forced_transport().unwrap_or(FrameTransport::File)
+        } else {
+            terminal.probe_transport()?
+        };
         terminal.color_scheme_updates = terminal.probe_color_scheme()?;
         if terminal.color_scheme_updates {
             terminal.io.out().write_all(b"\x1b[?2031h")?;
@@ -393,8 +410,8 @@ impl Terminal {
         self.io.out().flush()
     }
 
-    fn probe_transport(&mut self) -> io::Result<FrameTransport> {
-        if let Some(forced) = std::env::var("TERMINAL_BROWSER_FRAMES")
+    fn forced_transport(&self) -> Option<FrameTransport> {
+        std::env::var("TERMINAL_BROWSER_FRAMES")
             .ok()
             .and_then(|value| match value.trim() {
                 "file" => Some(FrameTransport::File),
@@ -402,7 +419,10 @@ impl Terminal {
                 "inline" => Some(FrameTransport::Inline),
                 _ => None,
             })
-        {
+    }
+
+    fn probe_transport(&mut self) -> io::Result<FrameTransport> {
+        if let Some(forced) = self.forced_transport() {
             crate::logging::info("terminal", format!("frame transport forced to {forced:?}"));
             return Ok(forced);
         }
@@ -533,9 +553,11 @@ impl Terminal {
         self.last_frame_size = Some((canvas.width, canvas.height));
 
         let mut frame = Vec::new();
+        // 画像エスケープは graphics tty があればそちらへ直書きし、文字ストリームと分離する
+        let mut gfx = Vec::new();
         frame.extend_from_slice(b"\x1b[?2026h"); // mode 2026 atomic updates
         if shrank {
-            frame.extend_from_slice(&crate::kitty::kitty_delete(self.image_id, self.tmux));
+            gfx.extend_from_slice(&crate::kitty::kitty_delete(self.image_id, self.tmux));
             frame.extend_from_slice(b"\x1b[2J");
             if let Ok(ws) = self.size() {
                 let blank_row = " ".repeat(ws.cols as usize);
@@ -545,7 +567,7 @@ impl Terminal {
             }
             self.placeholders = None;
         }
-        let placement = if self.tmux {
+        let placement = if self.tmux || self.graphics.is_some() {
             let (cols, rows) = self.grid_for(canvas);
             Placement::Cells { cols, rows }
         } else {
@@ -566,7 +588,7 @@ impl Terminal {
                 FrameTransport::File => self.write_frame_file(&canvas.pixels),
                 _ => self.write_shm_frame(&canvas.pixels),
             })?;
-            frame.extend_from_slice(&crate::kitty::kitty_transmit_named(
+            gfx.extend_from_slice(&crate::kitty::kitty_transmit_named(
                 self.image_id,
                 canvas.width,
                 canvas.height,
@@ -576,7 +598,7 @@ impl Terminal {
                 self.tmux,
             ));
         } else {
-            frame.extend_from_slice(&crate::kitty::kitty_transmit_placed(
+            gfx.extend_from_slice(&crate::kitty::kitty_transmit_placed(
                 self.image_id,
                 canvas.width,
                 canvas.height,
@@ -584,6 +606,10 @@ impl Terminal {
                 placement,
                 self.tmux,
             ));
+        }
+        if self.graphics.is_none() {
+            frame.extend_from_slice(&gfx);
+            gfx.clear();
         }
         if let Placement::Cells { cols, rows } = placement
             && self.placeholders != Some((cols, rows))
@@ -593,10 +619,16 @@ impl Terminal {
         }
         frame.extend_from_slice(b"\x1b[?2026l");
         crate::profiler::span("term.write", || {
+            if let Some(graphics) = &mut self.graphics {
+                graphics.write_all(&gfx)?;
+                graphics.flush()?;
+            } else {
+                self.io.out().write_all(&gfx)?;
+            }
             self.io.out().write_all(&frame)?;
             self.io.out().flush()
         })?;
-        Ok(frame.len())
+        Ok(frame.len() + gfx.len())
     }
 
     fn grid_for(&self, canvas: &Canvas) -> (u32, u32) {
@@ -803,7 +835,22 @@ impl Terminal {
         if self.cell.is_some() {
             return Ok(self.cell);
         }
-        if self.tmux {
+        if let Some(graphics) = &self.graphics {
+            // nvim の pty はピクセル寸法を持たないことがあるため、実端末側の ioctl からセル寸法を得る
+            if let Ok(ws) = retry_intr(|| termios::tcgetwinsize(graphics)) {
+                self.cell = WindowSize {
+                    cols: u32::from(ws.ws_col),
+                    rows: u32::from(ws.ws_row),
+                    width_px: u32::from(ws.ws_xpixel),
+                    height_px: u32::from(ws.ws_ypixel),
+                }
+                .cell_size();
+                if self.cell.is_some() {
+                    return Ok(self.cell);
+                }
+            }
+        }
+        if self.tmux || self.graphics.is_some() {
             self.cell = self.size()?.cell_size();
             if self.cell.is_some() {
                 return Ok(self.cell);
@@ -1158,7 +1205,12 @@ impl Drop for Terminal {
             let _ = rustix::shm::unlink(self.shm_name(slot));
         }
         let delete = crate::kitty::kitty_delete(self.image_id, self.tmux);
-        let _ = self.io.out().write_all(&delete);
+        if let Some(graphics) = &mut self.graphics {
+            let _ = graphics.write_all(&delete);
+            let _ = graphics.flush();
+        } else {
+            let _ = self.io.out().write_all(&delete);
+        }
         if self.tmux {
             let _ = self.io.out().write_all(b"\x1b[>4;0m");
         }

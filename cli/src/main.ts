@@ -99,6 +99,28 @@ function interactiveTty(): string | null {
   return ownTtyPath();
 }
 
+// nvim :terminal 等の擬似端末を挟んだとき、画像を直接受け取れる祖先最上位の実 tty を返す
+function outermostTty(): string | null {
+  let pid = process.pid;
+  let found: string | null = null;
+  for (let hops = 0; hops < 30 && pid > 1; hops++) {
+    let out: string;
+    try {
+      out = execFileSync("ps", ["-o", "ppid=,tty=", "-p", String(pid)], {
+        encoding: "utf8",
+      }).trim();
+    } catch {
+      break;
+    }
+    if (!out) break;
+    const [ppid, tty] = out.split(/\s+/);
+    if (tty && tty !== "??") found = `/dev/${tty}`;
+    pid = Number(ppid);
+    if (!Number.isFinite(pid)) break;
+  }
+  return found;
+}
+
 function browserBuildStamp(): string {
   const main = path.resolve(__dirname, "..", "..", "browser", "dist", "main.js");
   try {
@@ -344,6 +366,7 @@ const BROWSER_FLAGS = [
   "--console-key=",
   "--split-dir=",
   "--parent-tty=",
+  "--graphics-tty=",
 ];
 
 function rejectUnknownFlags(args: string[]) {
@@ -364,6 +387,12 @@ async function openCommand(args: string[]) {
   const positionals = args.filter((arg) => !arg.startsWith("-"));
   if (positionals.length > 1) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
+  }
+  // nvim :terminal は graphics プローブに応答しないため、外側の実 tty へ直書きする仮想配置モードで開く
+  const nvimTty = !split && process.env.NVIM && interactiveTty() ? outermostTty() : null;
+  if (nvimTty && !args.some((arg) => arg.startsWith("--graphics-tty="))) {
+    args.push(`--graphics-tty=${nvimTty}`);
+    process.env.TERMINAL_BROWSER_SKIP_GRAPHICS_CHECK = "1";
   }
   await requireKittyGraphics();
   if (!split && interactiveTty()) {

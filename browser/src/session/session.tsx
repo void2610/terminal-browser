@@ -97,6 +97,7 @@ class Session {
   private readonly marker: string;
   private readonly hideToolbar: boolean;
   private readonly partition: string | null;
+  private readonly graphicsTty: string | null;
   private readonly paletteBinding: KeyBinding | null;
   private readonly findBinding: KeyBinding | null;
   private readonly devtoolsBinding: KeyBinding | null;
@@ -158,6 +159,7 @@ class Session {
     this.marker = `terminal-browser:${ctx.key}`;
     this.hideToolbar = ctx.argv.includes("--no-toolbar");
     this.partition = flagValue(ctx.argv, "--partition");
+    this.graphicsTty = flagValue(ctx.argv, "--graphics-tty");
     const binding = (flag: string, fallback: string) =>
       parseKeyBinding(flagValue(ctx.argv, flag) ?? defaultBinding(fallback, ctx.env));
     this.paletteBinding = binding("--palette-key", "super+p");
@@ -220,6 +222,9 @@ class Session {
     await this.loadDevtoolsSettings();
     if (!this.ctx.tty) process.stdout.write(`\x1b]2;${this.marker}\x07`);
     this.displayScale = this.hostDisplayScale();
+    // engine (PixelEngine) は Terminal 生成時にこの env を読む。createRoot 直前に設定して他セッションとの競合を避ける
+    if (this.graphicsTty) process.env.TERMINAL_BROWSER_GRAPHICS_TTY = this.graphicsTty;
+    else delete process.env.TERMINAL_BROWSER_GRAPHICS_TTY;
     this.root = createRoot({
       tty: this.ctx.tty,
       tmux: this.tmux,
