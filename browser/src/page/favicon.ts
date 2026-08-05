@@ -18,8 +18,17 @@ export class FaviconCache {
     );
     const cached = [`${stem}.png`, `${stem}.ico`].find((file) => fs.existsSync(file));
     if (cached) return cached;
-    const response = await net.fetch(url);
-    if (!response.ok) return null;
+    // data: URL を net.fetch へ渡すと bad message でネットワークサービスごと落ちるため直接デコードする
+    if (url.startsWith("data:")) {
+      const image = nativeImage.createFromDataURL(url);
+      if (image.isEmpty()) return null;
+      fs.mkdirSync(this.dir, { recursive: true });
+      const file = `${stem}.png`;
+      await fs.promises.writeFile(file, image.resize({ width: 32, height: 32 }).toPNG());
+      return file;
+    }
+    const response = await net.fetch(url).catch(() => null);
+    if (!response || !response.ok) return null;
     const data = Buffer.from(await response.arrayBuffer());
     if (data.length === 0) return null;
     fs.mkdirSync(this.dir, { recursive: true });
