@@ -30,6 +30,8 @@ export function configureBrowserSession(
   if (configured.has(target)) return target;
   configured.add(target);
 
+  loadUnpackedExtensions(target);
+
   target.setPermissionRequestHandler((_contents, permission, callback) => {
     callback(GRANTED.has(permission));
   });
@@ -64,6 +66,29 @@ export function configureBrowserSession(
   });
 
   return target;
+}
+
+// ~/.config/terminal-browser/extensions/<name>/manifest.json を持つディレクトリを unpacked 拡張としてロードする
+function loadUnpackedExtensions(target: Session) {
+  const root = path.join(
+    process.env.XDG_CONFIG_HOME ?? path.join(app.getPath("home"), ".config"),
+    "terminal-browser",
+    "extensions",
+  );
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const dir = path.join(root, entry.name);
+    if (!entry.isDirectory() || !fs.existsSync(path.join(dir, "manifest.json"))) continue;
+    target.extensions
+      // allowFileAccess: 拡張が file:// の設定ファイル (例: Surfingkeys の config.js) を読めるようにする
+      .loadExtension(dir, { allowFileAccess: true })
+      .catch((error) => console.error(`failed to load extension ${entry.name}: ${String(error)}`));
+  }
 }
 
 export function browserSession(partition: string | null): Session {
