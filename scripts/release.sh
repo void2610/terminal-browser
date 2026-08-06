@@ -24,7 +24,7 @@ codesign --force --sign - --timestamp=none "$STAGE/agent-browser/bin/agent-brows
 "$ROOT/scripts/generate-skill.sh"
 cp "$ROOT/skill/SKILL.md" "$STAGE/skill/SKILL.md"
 
-cp "$ROOT/assets/fonts/JetBrainsMono-Regular.ttf" "$STAGE/assets/fonts/"
+cp "$ROOT/assets/fonts/PlemolJPConsoleNF-Regular.ttf" "$STAGE/assets/fonts/"
 
 ELECTRON_DIST="$(node -e 'const p=require("path");console.log(p.join(p.dirname(require.resolve("electron/package.json",{paths:[process.argv[1]]})),"dist"))' "$ROOT/browser")"
 if [ ! -f "$ELECTRON_DIST/.zenbu-electron-sha256" ]; then

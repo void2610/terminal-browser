@@ -69,7 +69,8 @@ export function createSession(ctx: SessionContext): SessionHandle {
 
 const DEFAULT_URL = "https://github.com/zenbu-labs";
 
-const FONT_FILE = path.join("assets", "fonts", "JetBrainsMono-Regular.ttf");
+// fontdue はフォント 1 つしか登録できずフォールバックが無いため、CJK グリフを含む PlemolJP を使う
+const FONT_FILE = path.join("assets", "fonts", "PlemolJPConsoleNF-Regular.ttf");
 
 function bundledFontPath(): string {
   for (let dir = __dirname; ; dir = path.dirname(dir)) {
