@@ -46,6 +46,7 @@ export class PopupWindow {
       height: size.height,
     };
     this.input = new PageInput({
+      alive: () => !this.window.isDestroyed(),
       contents: () => this.window.webContents,
       scale,
       focus: () => this.focus(),

@@ -3,6 +3,7 @@ import type { WebContents } from "electron";
 import type { EngineKeyEvent, PastedImage, PointerEvent, WheelEvent } from "pixel-react";
 
 export interface InputTarget {
+  alive(): boolean;
   contents(): WebContents;
   scale(): number;
   focus(): void;
@@ -27,6 +28,7 @@ export class PageInput {
   }
 
   pointer(event: PointerEvent) {
+    if (!this.target.alive()) return;
     this.target.focus();
     const scale = this.target.scale();
     const x = Math.max(0, Math.round(event.x / scale));
@@ -61,6 +63,7 @@ export class PageInput {
   }
 
   wheel(event: WheelEvent) {
+    if (!this.target.alive()) return;
     this.target.focus();
     if (event.mods.ctrl && event.precise) {
       this.pinch(event);
@@ -106,6 +109,7 @@ export class PageInput {
   }
 
   key(event: EngineKeyEvent) {
+    if (!this.target.alive()) return;
     if (event.key === "enter") {
       void this.dispatchEnter(event).catch(() => {});
       return;
@@ -144,6 +148,7 @@ export class PageInput {
   }
 
   paste(text: string) {
+    if (!this.target.alive()) return;
     this.target.focus();
     void this.target.contents().insertText(text);
   }
@@ -158,11 +163,13 @@ export class PageInput {
   }
 
   cut() {
+    if (!this.target.alive()) return;
     this.target.contents().cut();
   }
 
 
   pasteImage(image: PastedImage) {
+    if (!this.target.alive()) return;
     this.target.focus();
     switch (image.source) {
       case "clipboard":
@@ -180,6 +187,7 @@ export class PageInput {
   }
 
   releaseKeys() {
+    if (!this.target.alive()) return;
     for (const key of this.sentKeys) {
       const keyCode = electronKey(key);
       if (!keyCode) continue;

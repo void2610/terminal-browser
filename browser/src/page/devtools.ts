@@ -71,6 +71,7 @@ export class DevtoolsWindow {
       },
     });
     this.input = new PageInput({
+      alive: () => !this.window.isDestroyed(),
       contents: () => this.window.webContents,
       scale: () => this.layout.scale,
       focus: () => this.focus(),

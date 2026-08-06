@@ -57,6 +57,7 @@ export class BrowserController {
   onCursorChange: ((shape: string) => void) | null = null;
   onOpenTab: ((url: string, activate: boolean) => void) | null = null;
   popup: PopupWindow | null = null;
+  onDestroyed: (() => void) | null = null;
   onPopupChange: (() => void) | null = null;
   devtools: DevtoolsWindow | null = null;
   devtoolsFocused = false;
@@ -114,6 +115,7 @@ export class BrowserController {
       },
     });
     this.input = new PageInput({
+      alive: () => this.alive,
       contents: () => this.window.webContents,
       scale: () => this.layout.scale,
       focus: () => this.focusContent(),
@@ -123,6 +125,9 @@ export class BrowserController {
       },
     });
     this.window.webContents.setFrameRate(frameRate());
+    this.window.webContents.once("destroyed", () => {
+      if (!this.stopped) this.onDestroyed?.();
+    });
     screen.on("display-added", this.onDisplayChange);
     screen.on("display-removed", this.onDisplayChange);
     screen.on("display-metrics-changed", this.onDisplayChange);
@@ -340,7 +345,13 @@ export class BrowserController {
     this.applyFrameRate();
   }
 
+  // CDP 等でページが外から破棄されると stopped は false のまま参照だけが死ぬため、実体の生存を見る
+  get alive() {
+    return !this.stopped && !this.window.isDestroyed();
+  }
+
   private applyFrameRate() {
+    if (!this.alive) return;
     this.window.webContents.setFrameRate(this.visible || this.framePinned ? frameRate() : 4);
   }
 
@@ -487,7 +498,7 @@ export class BrowserController {
     this.popup?.setVisible(visible);
     this.devtools?.setVisible(visible);
     this.applyFrameRate();
-    if (visible) this.window.webContents.invalidate();
+    if (visible && this.alive) this.window.webContents.invalidate();
   }
 
   private contentSize(layout: BrowserSurfaceLayout) {

@@ -84,6 +84,8 @@ export class TabManager {
       this.create(openUrl, activateNew);
       this.host.onTabOpened(tab.controller, openUrl);
     };
+    // CDP から直接ページを閉じられると close() を経由せず、破棄済みタブが一覧に残って操作時に落ちる
+    tab.controller.onDestroyed = () => this.forget(tab.id);
     tab.controller.onPopupChange = () => this.host.requestRender();
     tab.controller.onDevtoolsChange = () => {
       if (tab.id === this.activeId) this.host.onDevtoolsChanged();
@@ -116,6 +118,20 @@ export class TabManager {
     tab.controller.setVisible(true);
     tab.controller.focusContent();
     this.host.onActivated();
+    this.host.requestRender();
+  }
+
+  // 既に破棄されたページを一覧から外す。stop() は呼ばない (破棄済みの window に触ると例外になる)
+  private forget(id: number) {
+    const at = this.tabs.findIndex((t) => t.id === id);
+    if (at < 0) return;
+    this.tabs.splice(at, 1);
+    if (this.activeId === id) {
+      const fallback = this.tabs[Math.min(at, this.tabs.length - 1)];
+      if (fallback) this.activate(fallback.id);
+      else this.create(this.fallbackUrl);
+    }
+    this.host.onTabsChanged();
     this.host.requestRender();
   }
 
