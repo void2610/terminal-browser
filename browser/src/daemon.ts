@@ -68,7 +68,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf("\n");
-        let message: Omit<OpenRequest, "cmd"> & { cmd: string };
+        let message: Omit<OpenRequest, "cmd"> & { cmd: string; session?: string; action?: string };
         try {
           message = JSON.parse(line);
         } catch {
@@ -116,6 +116,14 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           session?.nudgeResize();
         } else if (message.cmd === "close") {
           session?.close();
+        } else if (message.cmd === "tab") {
+          // 別プロセス (エディタ統合等) から既存セッションのタブを操作するための口
+          const target = message.session ? sessions.get(message.session) : session;
+          if (!target) reply({ ok: false, error: "no such session" });
+          else {
+            target.tabCommand(String(message.action ?? ""));
+            reply({ ok: true });
+          }
         }
       }
     });

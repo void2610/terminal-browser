@@ -68,6 +68,18 @@ export class TabManager {
     return this.tabs.length;
   }
 
+  cycle(delta: number) {
+    if (this.tabs.length < 2) return;
+    const at = this.tabs.findIndex((tab) => tab.id === this.activeId);
+    if (at < 0) return;
+    const next = (at + delta + this.tabs.length * Math.abs(delta || 1)) % this.tabs.length;
+    this.activate(this.tabs[next].id);
+  }
+
+  closeActive() {
+    if (this.activeId) this.close(this.activeId);
+  }
+
   
   create(url: string, activate = true): Tab {
     const tab = { id: this.seq++, state: initialBrowserState(url), targetId: null } as Tab;

@@ -52,6 +52,7 @@ export interface SessionHandle {
   ready: Promise<void>;
   close(code?: number): void;
   nudgeResize(): void;
+  tabCommand(action: string): void;
 }
 
 export function createSession(ctx: SessionContext): SessionHandle {
@@ -64,6 +65,7 @@ export function createSession(ctx: SessionContext): SessionHandle {
     ready,
     close: (code = 0) => session.shutdown(code),
     nudgeResize: () => session.nudgeResize(),
+    tabCommand: (action) => session.tabCommand(action),
   };
 }
 
@@ -370,6 +372,14 @@ class Session {
 
   nudgeResize() {
     this.root?.nudgeResize();
+  }
+
+  // CDP からタブを触ると TabManager を迂回して表示とずれるため、外部操作はここへ集約する
+  tabCommand(action: string) {
+    if (action === "next") this.tabs.cycle(1);
+    else if (action === "prev") this.tabs.cycle(-1);
+    else if (action === "close") this.tabs.closeActive();
+    else if (action === "new") this.openNewTabModal();
   }
 
   private themeBackground(): string {
